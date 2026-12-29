@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#040812">
+  <title>PFL Globe</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='27' fill='%230d1b33' stroke='%2366b7ff' stroke-width='4'/%3E%3Cpath d='M6 32h52M32 6c11 10 11 42 0 52M32 6c-11 10-11 42 0 52' fill='none' stroke='%239bd4ff' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="globe" role="application" aria-label="Interactive 3D occurrence globe"></div>
+  <canvas id="points-layer" aria-hidden="true"></canvas>
+  <canvas id="radar-layer" aria-hidden="true"></canvas>
+
+  <header class="brand">
+    <h1 class="brand__title">PFL Globe</h1>
+  </header>
+
+  <aside id="sidebar" class="sidebar" aria-label="Occurrence filters">
+    <div class="sidebar__head">
+      <div>
+        <h2 class="sidebar__title">Occurrence Filters</h2>
+      </div>
+      <button id="sidebar-close" class="icon-button" type="button" aria-label="Hide filter panel" title="Hide filters">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <div class="sidebar__summary" aria-live="polite">
+      <div class="summary__stat">
+        <strong id="result-count">0</strong>
+        <span>occurrences</span>
+      </div>
+      <div class="summary__divider" aria-hidden="true"></div>
+      <div class="summary__stat">
+        <strong id="species-count">0</strong>
+        <span>species</span>
+      </div>
+      <div class="summary__actions">
+        <button id="reset-filters" class="reset-button" type="button" disabled>Reset</button>
+        <button id="show-results" class="show-button" type="button" title="Zoom globe to visible occurrences" disabled>Show</button>
+      </div>
+    </div>
+
+    <div id="empty-state" class="empty-state" hidden>
+      <strong>Nothing found</strong>
+      <span>Try changing or resetting the filters.</span>
+    </div>
+
+    <div class="sidebar__scroll">
+      <section class="filter-section filter-section--status">
+        <div class="section-head">
+          <span>Occurrence status</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Occurrence validity status">
+          <button class="segmented__button is-active" type="button" data-status="all" aria-pressed="true">All <span id="status-count-all">0</span></button>
+          <button class="segmented__button" type="button" data-status="valid" aria-pressed="false"><i class="dot dot--valid"></i>valid <span id="status-count-valid">0</span></button>
+          <button class="segmented__button" type="button" data-status="controversial" aria-pressed="false"><i class="dot dot--controversial"></i>controversial <span id="status-count-controversial">0</span></button>
+        </div>
+        <p class="filter-note">Controversial occurrences are shown semi-transparent.</p>
+      </section>
+
+      <div id="chain-filters" class="chain-filters" aria-label="Refining filters">
+        <section id="filter-formation" class="chain-filter" data-filter="formation">
+          <div class="chain-filter__head">
+            <span class="drag-handle" draggable="true" title="Drag to reorder" aria-hidden="true">
+              <svg viewBox="0 0 16 20"><circle cx="5" cy="4" r="1.4"/><circle cx="11" cy="4" r="1.4"/><circle cx="5" cy="10" r="1.4"/><circle cx="11" cy="10" r="1.4"/><circle cx="5" cy="16" r="1.4"/><circle cx="11" cy="16" r="1.4"/></svg>
+            </span>
+            <button id="filter-formation-toggle" class="chain-filter__toggle" type="button" aria-expanded="true" aria-controls="filter-formation-panel">
+              <span class="chain-filter__title">Formation</span>
+              <span id="formation-filter-count" class="section-badge" hidden></span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+          </div>
+          <div id="filter-formation-panel" class="chain-filter__body">
+            <div class="search-field chain-filter__field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+              <input id="formation-filter-search" type="search" placeholder="Search formations..." autocomplete="off" spellcheck="false" aria-label="Search formations" aria-expanded="false" aria-controls="formation-filter-dropdown">
+              <button id="formation-filter-clear" class="search-clear" type="button" aria-label="Clear formation search" title="Clear search" hidden>×</button>
+              <div id="formation-filter-dropdown" class="search-dropdown" hidden>
+                <div id="formation-filter-list" class="search-options"></div>
+              </div>
+            </div>
+            <div id="formation-filter-selected" class="selected-chips" hidden></div>
+          </div>
+        </section>
+
+        <section id="filter-clade" class="chain-filter" data-filter="clade">
+          <div class="chain-filter__head">
+            <span class="drag-handle" draggable="true" title="Drag to reorder" aria-hidden="true">
+              <svg viewBox="0 0 16 20"><circle cx="5" cy="4" r="1.4"/><circle cx="11" cy="4" r="1.4"/><circle cx="5" cy="10" r="1.4"/><circle cx="11" cy="10" r="1.4"/><circle cx="5" cy="16" r="1.4"/><circle cx="11" cy="16" r="1.4"/></svg>
+            </span>
+            <button id="filter-clade-toggle" class="chain-filter__toggle" type="button" aria-expanded="true" aria-controls="filter-clade-panel">
+              <span class="chain-filter__title">Clade</span>
+              <span id="clade-filter-count" class="section-badge" hidden></span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+          </div>
+          <div id="filter-clade-panel" class="chain-filter__body">
+            <div class="search-field chain-filter__field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+              <input id="clade-filter-search" type="search" placeholder="Search clades..." autocomplete="off" spellcheck="false" aria-label="Search clades" aria-expanded="false" aria-controls="clade-filter-dropdown">
+              <button id="clade-filter-clear" class="search-clear" type="button" aria-label="Clear clade search" title="Clear search" hidden>×</button>
+              <div id="clade-filter-dropdown" class="search-dropdown" hidden>
+                <div id="clade-filter-list" class="search-options"></div>
+              </div>
+            </div>
+            <div id="clade-filter-selected" class="selected-chips" hidden></div>
+          </div>
+        </section>
+
+        <section id="filter-country" class="chain-filter" data-filter="country">
+          <div class="chain-filter__head">
+            <span class="drag-handle" draggable="true" title="Drag to reorder" aria-hidden="true">
+              <svg viewBox="0 0 16 20"><circle cx="5" cy="4" r="1.4"/><circle cx="11" cy="4" r="1.4"/><circle cx="5" cy="10" r="1.4"/><circle cx="11" cy="10" r="1.4"/><circle cx="5" cy="16" r="1.4"/><circle cx="11" cy="16" r="1.4"/></svg>
+            </span>
+            <button id="filter-country-toggle" class="chain-filter__toggle" type="button" aria-expanded="true" aria-controls="filter-country-panel">
+              <span class="chain-filter__title">Country</span>
+              <span id="country-filter-count" class="section-badge" hidden></span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+          </div>
+          <div id="filter-country-panel" class="chain-filter__body">
+            <div class="search-field chain-filter__field">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+              <input id="country-filter-search" type="search" placeholder="Search countries..." autocomplete="off" spellcheck="false" aria-label="Search countries" aria-expanded="false" aria-controls="country-filter-dropdown">
+              <button id="country-filter-clear" class="search-clear" type="button" aria-label="Clear country search" title="Clear search" hidden>×</button>
+              <div id="country-filter-dropdown" class="search-dropdown" hidden>
+                <div id="country-filter-list" class="search-options"></div>
+              </div>
+            </div>
+            <div id="country-filter-selected" class="selected-chips" hidden></div>
+          </div>
+        </section>
+      </div>
+
+      <div id="species-picker" class="search-picker search-picker--species">
+        <label class="search-picker__label" for="species-search-input">Species</label>
+        <div class="search-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+          <input id="species-search-input" type="search" placeholder="Search species..." autocomplete="off" spellcheck="false" aria-label="Search species" aria-expanded="false" aria-controls="species-search-dropdown">
+          <button id="species-search-clear" class="search-clear" type="button" aria-label="Clear species search" title="Clear search" hidden>×</button>
+          <div id="species-search-dropdown" class="search-dropdown" hidden>
+            <div id="species-search-options" class="search-options"></div>
+          </div>
+        </div>
+        <div id="species-selected" class="selected-chips" hidden></div>
+      </div>
+    </div>
+
+    <div class="sidebar__footer">
+      <span>Data: PBDB + Wikipedia</span>
+      <span>Tiles: Esri World Imagery</span>
+    </div>
+  </aside>
+
+  <button id="sidebar-open" class="sidebar-toggle" type="button" aria-label="Open filters" aria-controls="sidebar" aria-expanded="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+    <span>Filters</span>
+    <span id="toggle-count" class="sidebar-toggle__count">0</span>
+  </button>
+
+  <section id="timeline" class="timeline" aria-label="Geological time filter" hidden>
+    <div class="timeline__head">
+      <div class="timeline__toggles">
+        <label class="timeline__toggle" for="timeline-enabled">
+          <input id="timeline-enabled" type="checkbox" checked>
+          <span>Time filter</span>
+        </label>
+        <label id="timeline-follow-label" class="timeline__toggle timeline__toggle--follow" for="timeline-follow-filters" title="Automatically set the time range from active filters">
+          <input id="timeline-follow-filters" type="checkbox">
+          <span>Follow filters</span>
+        </label>
+      </div>
+      <div class="timeline__modes" role="group" aria-label="Time filter mode">
+        <button class="timeline__mode is-active" type="button" data-timeline-mode="point" aria-pressed="true" title="Filter by a single age">Point</button>
+        <button class="timeline__mode" type="button" data-timeline-mode="range" aria-pressed="false" title="Filter by an age range">Range</button>
+      </div>
+      <div class="timeline__current">
+        <strong id="timeline-age">150 Ma</strong>
+        <span id="timeline-period">Jurassic · Late · Kimmeridgian</span>
+      </div>
+    </div>
+    <div class="timeline__scale">
+      <div id="timeline-periods" class="timeline__periods" aria-hidden="true"></div>
+      <div id="timeline-ticks" class="timeline__ticks" aria-hidden="true"></div>
+      <div id="timeline-stages" class="timeline__stages" aria-hidden="true"></div>
+      <div id="timeline-shade-left" class="timeline__shade timeline__shade--left" aria-hidden="true" hidden></div>
+      <div id="timeline-shade-right" class="timeline__shade timeline__shade--right" aria-hidden="true" hidden></div>
+      <div id="timeline-selection" class="timeline__selection" aria-hidden="true" hidden></div>
+      <input id="timeline-range" class="timeline__range" type="range" min="0" max="1000" step="1" value="550" aria-label="Geological time" title="Alt + mouse wheel to zoom · middle mouse drag to pan">
+      <input id="timeline-range-older" class="timeline__range timeline__range--dual" type="range" min="0" max="1000" step="1" value="0" aria-label="Older age boundary" title="Older boundary" hidden>
+      <input id="timeline-range-younger" class="timeline__range timeline__range--dual" type="range" min="0" max="1000" step="1" value="1000" aria-label="Younger age boundary" title="Younger boundary" hidden>
+    </div>
+    <div class="timeline__axis" aria-hidden="true">
+      <span id="timeline-oldest">252 Ma</span>
+      <span id="timeline-span">Triassic — Cretaceous</span>
+      <span id="timeline-youngest">66 Ma</span>
+    </div>
+  </section>
+
+  <article id="detail" class="detail" aria-label="Occurrence card" hidden></article>
+
+  <div id="tooltip" class="tooltip" role="tooltip" aria-hidden="true"></div>
+
+  <div id="loader">
+    <div class="loader-ring" aria-hidden="true"></div>
+    <p>Loading globe and occurrence data...</p>
+  </div>
+
+  <div id="error" hidden>
+    <strong>Failed to display the map</strong>
+    <p id="error-message">Check your internet connection and refresh the page.</p>
+  </div>
+
+  <noscript>
+    <div id="error">
+      <strong>JavaScript required</strong>
+      <p>Enable JavaScript in your browser to use the interactive 3D globe.</p>
+    </div>
+  </noscript>
+
+  <script src="https://unpkg.com/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

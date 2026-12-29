@@ -131,6 +131,7 @@
   const MAX_LAYER_DPR = 2;
   const TIMELINE_RANGE_MAX = 1000;
   const TIMELINE_DEFAULT_MA = 150;
+  const TIMELINE_DEFAULT_ERA = "Mesozoic";
   const TIMELINE_ZOOM_MAX = 32;
   const TIMELINE_ZOOM_SPEED = 0.0016;
   const TIMELINE_PAN_SPEED = 0.0007;
@@ -190,6 +191,7 @@
 
   let globe;
   let controls;
+  let library = null;
   let globeReady = false;
   let dataLoaded = false;
   let loaderTimer = null;
@@ -395,6 +397,24 @@
   function resetTimelineView() {
     state.timelineViewOldest = null;
     state.timelineViewYoungest = null;
+  }
+
+  function resetTimelineViewToDefaultEra() {
+    const stages = state.timeline && Array.isArray(state.timeline.stages)
+      ? state.timeline.stages
+      : [];
+    const eraStages = stages.filter((stage) => stage.era === TIMELINE_DEFAULT_ERA);
+    if (!eraStages.length) {
+      resetTimelineView();
+      return;
+    }
+    const oldest = Math.max(...eraStages.map((stage) => Number(stage.older_ma)));
+    const youngest = Math.min(...eraStages.map((stage) => Number(stage.younger_ma)));
+    if (!Number.isFinite(oldest) || !Number.isFinite(youngest) || oldest <= youngest) {
+      resetTimelineView();
+      return;
+    }
+    setTimelineView(oldest, youngest);
   }
 
   function fitTimelineViewToRange(older, younger) {
@@ -1005,7 +1025,7 @@
     state.timelineRangeYounger = rangeDefaults.younger;
     setTimelineModeUi(state.timelineMode);
     setTimelineActiveHandle("older");
-    resetTimelineView();
+    resetTimelineViewToDefaultEra();
     timelinePanel.hidden = false;
     document.body.classList.add("has-timeline");
     renderTimelineScale();
@@ -2193,22 +2213,10 @@
       while (filterQueued) {
         filterQueued = false;
         try {
-          const response = await fetch(`/api/filter?${buildFilterQuery().toString()}`, {
-            cache: "no-store"
-          });
-          if (!response.ok) {
-            let message = `HTTP ${response.status}`;
-            try {
-              const payload = await response.json();
-              if (payload && payload.error) {
-                message = payload.error;
-              }
-            } catch (error) {
-              message = `HTTP ${response.status}`;
-            }
-            throw new Error(message);
+          if (!library) {
+            throw new Error("Occurrence library is not loaded.");
           }
-          const result = await response.json();
+          const result = library.queryFilteredOccurrences(buildFilterQuery().toString());
           applyFilterResult(result);
         } catch (error) {
           filterQueued = false;
@@ -2232,7 +2240,7 @@
     }
     filterQueued = true;
     if (!filterInFlight) {
-      filterInFlight = runFilterQueue();
+      filterInFlight = Promise.resolve().then(runFilterQueue);
     }
     return filterInFlight;
   }
@@ -2435,7 +2443,7 @@
       state.timelineRangeYounger = rangeDefaults.younger;
       setTimelineModeUi("point");
       setTimelineActiveHandle("older");
-      resetTimelineView();
+      resetTimelineViewToDefaultEra();
       renderTimelineScale();
       updateTimelineUi(true);
     }
@@ -3016,22 +3024,28 @@
     window.addEventListener("resize", resizeGlobe);
   }
 
+  async function loadLibrary() {
+    if (!window.PFLLibrary || typeof window.PFLLibrary.openLibrary !== "function") {
+      throw new Error("Occurrence library failed to load.");
+    }
+    if (typeof window.initSqlJs !== "function") {
+      throw new Error("SQLite engine failed to load.");
+    }
+    const wasmUrl = new URL("vendor/sql-wasm.wasm", document.baseURI).href;
+    const sqlPromise = window.initSqlJs({ locateFile: () => wasmUrl });
+    const responsePromise = fetch(window.PFLLibrary.DEFAULT_DATABASE_URL, { cache: "no-store" });
+    const [SQL, response] = await Promise.all([sqlPromise, responsePromise]);
+    if (!response.ok) {
+      throw new Error(`Database download failed with HTTP ${response.status}.`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return window.PFLLibrary.openLibrary(SQL, bytes);
+  }
+
   async function initData() {
     try {
-      const response = await fetch("/api/occurrences", { cache: "no-store" });
-      if (!response.ok) {
-        let message = `HTTP ${response.status}`;
-        try {
-          const payload = await response.json();
-          if (payload && payload.error) {
-            message = payload.error;
-          }
-        } catch (error) {
-          message = `HTTP ${response.status}`;
-        }
-        throw new Error(message);
-      }
-      const payload = await response.json();
+      library = await loadLibrary();
+      const payload = library.payload;
       const speciesMap = payload.species && typeof payload.species === "object" ? payload.species : {};
       speciesCatalog.clear();
       for (const [assetId, species] of Object.entries(speciesMap)) {

@@ -335,6 +335,42 @@ body.is-timeline-panning * {
   background: linear-gradient(180deg, rgba(104, 210, 145, 0.3), rgba(104, 210, 145, 0.13));
 }
 
+.timeline__period--cambrian {
+  background: linear-gradient(180deg, rgba(126, 188, 146, 0.3), rgba(126, 188, 146, 0.13));
+}
+
+.timeline__period--ordovician {
+  background: linear-gradient(180deg, rgba(64, 173, 158, 0.3), rgba(64, 173, 158, 0.13));
+}
+
+.timeline__period--silurian {
+  background: linear-gradient(180deg, rgba(106, 180, 214, 0.3), rgba(106, 180, 214, 0.13));
+}
+
+.timeline__period--devonian {
+  background: linear-gradient(180deg, rgba(204, 140, 104, 0.3), rgba(204, 140, 104, 0.13));
+}
+
+.timeline__period--carboniferous {
+  background: linear-gradient(180deg, rgba(134, 160, 184, 0.3), rgba(134, 160, 184, 0.13));
+}
+
+.timeline__period--permian {
+  background: linear-gradient(180deg, rgba(220, 130, 96, 0.3), rgba(220, 130, 96, 0.13));
+}
+
+.timeline__period--paleogene {
+  background: linear-gradient(180deg, rgba(238, 164, 92, 0.3), rgba(238, 164, 92, 0.13));
+}
+
+.timeline__period--neogene {
+  background: linear-gradient(180deg, rgba(232, 204, 102, 0.3), rgba(232, 204, 102, 0.13));
+}
+
+.timeline__period--quaternary {
+  background: linear-gradient(180deg, rgba(242, 230, 160, 0.3), rgba(242, 230, 160, 0.13));
+}
+
 .timeline__period-name {
   color: rgba(238, 245, 255, 0.82);
   font-size: 8.5px;

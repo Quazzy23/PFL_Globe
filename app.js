@@ -145,6 +145,8 @@
   const TIMELINE_LAYOUT_GAP = 24;
   const SHEET_MIN_HEIGHT = 76;
   const SHEET_KEYBOARD_STEP = 32;
+  const SETTINGS_STORAGE_KEY = "pfl-globe-settings";
+  const SETTINGS_STORAGE_VERSION = 1;
   const state = {
     points: [],
     species: new Set(),
@@ -154,20 +156,22 @@
     clades: new Set(),
     filterOrder: ["formation", "clade", "country"],
     timeline: null,
-    timelineMode: "point",
+    timelineMode: "range",
     timelineMa: TIMELINE_DEFAULT_MA,
     timelineRangeOlder: null,
     timelineRangeYounger: null,
     timelineViewOldest: null,
     timelineViewYoungest: null,
     timelineEnabled: true,
-    timelineFollowFilters: false,
+    timelineFollowFilters: true,
     visibleIds: new Set(),
     visiblePoints: [],
     hoveredPoint: null,
     selectedPoint: null,
     pointer: { x: window.innerWidth / 2, y: window.innerHeight / 2 }
   };
+  let restoredTimelineSettings = null;
+  let persistTimer = null;
   const filterDimensions = {
     formation: { field: "formation", set: state.formations, label: "Formation" },
     clade: { field: "clade", set: state.clades, label: "Clade" },
@@ -333,6 +337,80 @@
 
   function clampNumber(value, min, max) {
     return Math.min(max, Math.max(min, value));
+  }
+
+  function storedNumber(value) {
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+
+  function normalizedStoredList(value) {
+    return Array.isArray(value)
+      ? value.filter((item) => typeof item === "string" && item.length > 0)
+      : [];
+  }
+
+  function readStoredSettings() {
+    try {
+      const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (!raw) {
+        return null;
+      }
+      const saved = JSON.parse(raw);
+      return saved && typeof saved === "object" && saved.version === SETTINGS_STORAGE_VERSION
+        ? saved
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function serializeSettings() {
+    const collapsed = {};
+    chainModes.forEach((mode) => {
+      collapsed[mode] = chainUi[mode].toggle.getAttribute("aria-expanded") === "false";
+    });
+    return {
+      version: SETTINGS_STORAGE_VERSION,
+      filters: {
+        validity: state.validity,
+        species: Array.from(state.species),
+        formations: Array.from(state.formations),
+        clades: Array.from(state.clades),
+        countries: Array.from(state.countries),
+        order: state.filterOrder.slice(),
+        collapsed
+      },
+      timeline: {
+        enabled: state.timelineEnabled,
+        followFilters: state.timelineFollowFilters,
+        mode: state.timelineMode,
+        ma: state.timelineMa,
+        rangeOlder: state.timelineRangeOlder,
+        rangeYounger: state.timelineRangeYounger,
+        viewOldest: state.timelineViewOldest,
+        viewYoungest: state.timelineViewYoungest
+      }
+    };
+  }
+
+  function persistSettings() {
+    if (persistTimer !== null) {
+      window.clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(serializeSettings()));
+    } catch {}
+  }
+
+  function schedulePersistSettings() {
+    if (persistTimer !== null) {
+      window.clearTimeout(persistTimer);
+    }
+    persistTimer = window.setTimeout(() => {
+      persistTimer = null;
+      persistSettings();
+    }, 150);
   }
 
   function sheetScrollContainer(element) {
@@ -1044,6 +1122,7 @@
 
   function updateTimelineUi(syncRange = false) {
     syncTimelineFollowUi();
+    schedulePersistSettings();
     if (!state.timeline) {
       return;
     }
@@ -1199,13 +1278,38 @@
       return;
     }
     state.timeline = timeline;
-    state.timelineMa = Math.min(oldest, Math.max(youngest, TIMELINE_DEFAULT_MA));
+    const saved = restoredTimelineSettings;
+    const savedMa = saved && saved.ma !== null ? saved.ma : TIMELINE_DEFAULT_MA;
+    state.timelineMa = Math.min(oldest, Math.max(youngest, savedMa));
     const rangeDefaults = timelineRangeDefaults(timeline, state.timelineMa);
-    state.timelineRangeOlder = rangeDefaults.older;
-    state.timelineRangeYounger = rangeDefaults.younger;
+    if (saved && saved.rangeOlder !== null && saved.rangeYounger !== null) {
+      state.timelineRangeOlder = clampNumber(Math.max(saved.rangeOlder, saved.rangeYounger), youngest, oldest);
+      state.timelineRangeYounger = clampNumber(Math.min(saved.rangeOlder, saved.rangeYounger), youngest, oldest);
+    } else {
+      state.timelineRangeOlder = rangeDefaults.older;
+      state.timelineRangeYounger = rangeDefaults.younger;
+    }
+    if (saved) {
+      if (saved.enabled !== null) {
+        state.timelineEnabled = saved.enabled;
+      }
+      if (saved.followFilters !== null) {
+        state.timelineFollowFilters = saved.followFilters;
+      }
+      if (saved.mode !== null) {
+        state.timelineMode = saved.mode;
+      }
+    }
     setTimelineModeUi(state.timelineMode);
     setTimelineActiveHandle("older");
-    resetTimelineViewToDefaultEra();
+    if (saved && saved.viewOldest !== null && saved.viewYoungest !== null) {
+      setTimelineView(
+        Math.max(saved.viewOldest, saved.viewYoungest),
+        Math.min(saved.viewOldest, saved.viewYoungest)
+      );
+    } else {
+      resetTimelineViewToDefaultEra();
+    }
     timelinePanel.hidden = false;
     document.body.classList.add("has-timeline");
     renderTimelineScale();
@@ -1673,6 +1777,24 @@
     chainModes.forEach(renderChainFilter);
   }
 
+  function syncStatusButtons() {
+    statusButtons.forEach((button) => {
+      const active = button.dataset.status === state.validity;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+  }
+
+  function setChainFilterExpanded(mode, expanded) {
+    const ui = chainUi[mode];
+    ui.toggle.setAttribute("aria-expanded", String(expanded));
+    ui.panel.hidden = !expanded;
+    ui.section.classList.toggle("is-collapsed", !expanded);
+    if (!expanded) {
+      closePickerDropdown(mode);
+    }
+  }
+
   function positionPickerDropdown(ui) {
     if (!ui || !ui.dropdown || ui.dropdown.hidden) {
       return;
@@ -1753,6 +1875,7 @@
       return;
     }
     pendingCameraFocus = false;
+    schedulePersistSettings();
     scheduleFilterApply();
   }
 
@@ -2632,6 +2755,7 @@
     if (shouldFocus && visible.length) {
       fitCameraToPoints(visible);
     }
+    schedulePersistSettings();
   }
 
   function resetFilterState(options = {}) {
@@ -2670,12 +2794,7 @@
     });
     closeAllPickerDropdowns();
     syncAllFilters();
-
-    statusButtons.forEach((button) => {
-      const active = button.dataset.status === "all";
-      button.classList.toggle("is-active", active);
-      button.setAttribute("aria-pressed", String(active));
-    });
+    syncStatusButtons();
   }
 
   function resetAllFilters() {
@@ -2924,13 +3043,9 @@
     });
     ui.toggle.addEventListener("click", () => {
       const expanded = ui.toggle.getAttribute("aria-expanded") === "true";
-      ui.toggle.setAttribute("aria-expanded", String(!expanded));
-      ui.panel.hidden = expanded;
-      ui.section.classList.toggle("is-collapsed", expanded);
-      if (expanded) {
-        closePickerDropdown(mode);
-      }
+      setChainFilterExpanded(mode, !expanded);
       clampSheetHeight(sidebar);
+      schedulePersistSettings();
     });
     ui.handle.addEventListener("dragstart", (event) => {
       draggedFilterMode = mode;
@@ -3040,11 +3155,7 @@
   statusButtons.forEach((button) => {
     button.addEventListener("click", () => {
       state.validity = button.dataset.status || "all";
-      statusButtons.forEach((item) => {
-        const active = item === button;
-        item.classList.toggle("is-active", active);
-        item.setAttribute("aria-pressed", String(active));
-      });
+      syncStatusButtons();
       scheduleFilterApply();
     });
   });
@@ -3278,6 +3389,65 @@
     }
   });
 
+  function restorePersistedSettings() {
+    const saved = readStoredSettings();
+    if (!saved) {
+      return;
+    }
+    const filters = saved.filters && typeof saved.filters === "object" ? saved.filters : null;
+    if (filters) {
+      if (filters.validity === "all" || filters.validity === "valid" || filters.validity === "controversial") {
+        state.validity = filters.validity;
+      }
+      state.species.clear();
+      normalizedStoredList(filters.species).forEach((value) => state.species.add(value));
+      state.formations.clear();
+      normalizedStoredList(filters.formations).forEach((value) => state.formations.add(value));
+      state.clades.clear();
+      normalizedStoredList(filters.clades).forEach((value) => state.clades.add(value));
+      state.countries.clear();
+      normalizedStoredList(filters.countries).forEach((value) => state.countries.add(value));
+      const order = normalizedStoredList(filters.order);
+      if (
+        order.length === chainModes.length
+        && new Set(order).size === chainModes.length
+        && chainModes.every((mode) => order.includes(mode))
+      ) {
+        state.filterOrder = order;
+        order.forEach((mode) => chainContainer.append(chainUi[mode].section));
+      }
+      const collapsed = filters.collapsed && typeof filters.collapsed === "object"
+        ? filters.collapsed
+        : {};
+      chainModes.forEach((mode) => {
+        if (typeof collapsed[mode] === "boolean") {
+          setChainFilterExpanded(mode, !collapsed[mode]);
+        }
+      });
+    }
+    syncStatusButtons();
+    const timeline = saved.timeline && typeof saved.timeline === "object" ? saved.timeline : null;
+    if (timeline) {
+      restoredTimelineSettings = {
+        enabled: typeof timeline.enabled === "boolean" ? timeline.enabled : null,
+        followFilters: typeof timeline.followFilters === "boolean" ? timeline.followFilters : null,
+        mode: timeline.mode === "point" || timeline.mode === "range" ? timeline.mode : null,
+        ma: storedNumber(timeline.ma),
+        rangeOlder: storedNumber(timeline.rangeOlder),
+        rangeYounger: storedNumber(timeline.rangeYounger),
+        viewOldest: storedNumber(timeline.viewOldest),
+        viewYoungest: storedNumber(timeline.viewYoungest)
+      };
+    }
+  }
+
+  window.addEventListener("pagehide", persistSettings);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      persistSettings();
+    }
+  });
+
   function resizeGlobe() {
     const width = Math.max(1, container.clientWidth || window.innerWidth);
     const height = Math.max(1, container.clientHeight || window.innerHeight);
@@ -3370,6 +3540,7 @@
     }
   }
 
+  restorePersistedSettings();
   setSidebarOpen(window.matchMedia("(min-width: 980px)").matches);
   initData();
 })();

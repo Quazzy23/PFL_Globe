@@ -143,6 +143,8 @@
   const TIMELINE_LAYOUT_MAX_WIDTH = 1360;
   const TIMELINE_LAYOUT_EDGE = 24;
   const TIMELINE_LAYOUT_GAP = 24;
+  const SHEET_MIN_HEIGHT = 76;
+  const SHEET_KEYBOARD_STEP = 32;
   const state = {
     points: [],
     species: new Set(),
@@ -331,6 +333,162 @@
 
   function clampNumber(value, min, max) {
     return Math.min(max, Math.max(min, value));
+  }
+
+  function sheetScrollContainer(element) {
+    return element === sidebar
+      ? element.querySelector(".sidebar__scroll")
+      : element.querySelector(".detail__scroll");
+  }
+
+  function measureSheetNaturalHeight(element) {
+    const scroll = sheetScrollContainer(element);
+    const previousHeight = element.style.height;
+    const scrollTop = scroll ? scroll.scrollTop : 0;
+    element.style.height = "auto";
+    const naturalHeight = element.getBoundingClientRect().height;
+    element.style.height = previousHeight;
+    if (scroll) {
+      scroll.scrollTop = scrollTop;
+    }
+    return naturalHeight;
+  }
+
+  function sheetHeightBounds(element) {
+    const styles = window.getComputedStyle(element);
+    const viewportHeight = window.innerHeight;
+    let maxHeight;
+    if (element === sidebar) {
+      const top = Number.parseFloat(styles.top) || 0;
+      maxHeight = viewportHeight - top * 2;
+    } else {
+      const bottom = Number.parseFloat(styles.bottom) || 0;
+      maxHeight = viewportHeight - bottom * 2;
+    }
+    const naturalHeight = measureSheetNaturalHeight(element);
+    maxHeight = Math.max(1, Math.min(Math.floor(maxHeight), Math.ceil(naturalHeight)));
+    return {
+      min: Math.min(SHEET_MIN_HEIGHT, maxHeight),
+      max: maxHeight
+    };
+  }
+
+  function clampSheetHeight(element) {
+    if (!element || element.hidden || !element.style.height) {
+      return;
+    }
+    const bounds = sheetHeightBounds(element);
+    if (element.getBoundingClientRect().height <= bounds.max) {
+      return;
+    }
+    element.style.height = `${Math.floor(bounds.max)}px`;
+    layoutTimeline();
+  }
+
+  function sheetIsFullyExpanded(element) {
+    if (!element || element.hidden) {
+      return false;
+    }
+    const bounds = sheetHeightBounds(element);
+    return element.getBoundingClientRect().height >= bounds.max - 1;
+  }
+
+  function revealSheetChild(element, child, wasFullyExpanded) {
+    if (!element || !child || element.hidden) {
+      return;
+    }
+    const scroll = sheetScrollContainer(element);
+    if (!scroll) {
+      return;
+    }
+    const bounds = sheetHeightBounds(element);
+    const currentHeight = element.getBoundingClientRect().height;
+    let nextHeight = currentHeight;
+    if (wasFullyExpanded) {
+      nextHeight = Math.max(currentHeight, bounds.max);
+    } else {
+      const childRect = child.getBoundingClientRect();
+      const scrollRect = scroll.getBoundingClientRect();
+      const hiddenBelow = childRect.bottom - scrollRect.bottom;
+      if (hiddenBelow > 0) {
+        nextHeight = Math.min(bounds.max, Math.ceil(currentHeight + hiddenBelow));
+      }
+    }
+    if (nextHeight > currentHeight + 0.5) {
+      element.style.height = `${nextHeight}px`;
+      layoutTimeline();
+    }
+    const childRect = child.getBoundingClientRect();
+    const scrollRect = scroll.getBoundingClientRect();
+    if (childRect.bottom > scrollRect.bottom - 1) {
+      scroll.scrollTop += childRect.bottom - scrollRect.bottom + 8;
+    } else if (childRect.top < scrollRect.top + 1) {
+      scroll.scrollTop -= scrollRect.top - childRect.top + 8;
+    }
+  }
+
+  function startSheetResize(event, element) {
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    if (!element) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+
+    const startHeight = element.getBoundingClientRect().height;
+    const bounds = sheetHeightBounds(element);
+    const startY = event.clientY;
+    const growsWithDownwardDrag = element === sidebar;
+
+    element.classList.add("is-resizing");
+    document.body.classList.add("is-resizing-sheet");
+
+    const onMove = (moveEvent) => {
+      if (moveEvent.pointerId !== event.pointerId) {
+        return;
+      }
+      const delta = moveEvent.clientY - startY;
+      const nextHeight = growsWithDownwardDrag
+        ? startHeight + delta
+        : startHeight - delta;
+      const clamped = clampNumber(nextHeight, bounds.min, bounds.max);
+      element.style.height = `${Math.round(clamped)}px`;
+      layoutTimeline();
+    };
+
+    const onEnd = (endEvent) => {
+      if (endEvent.pointerId !== event.pointerId) {
+        return;
+      }
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      element.classList.remove("is-resizing");
+      document.body.classList.remove("is-resizing-sheet");
+      clampSheetHeight(element);
+      layoutTimeline();
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  }
+
+  function resizeSheetByKey(element, grow) {
+    if (!element) {
+      return;
+    }
+    const bounds = sheetHeightBounds(element);
+    const current = element.getBoundingClientRect().height;
+    const nextHeight = clampNumber(
+      current + (grow ? SHEET_KEYBOARD_STEP : -SHEET_KEYBOARD_STEP),
+      bounds.min,
+      bounds.max
+    );
+    element.style.height = `${Math.round(nextHeight)}px`;
+    layoutTimeline();
   }
 
   function timelineView() {
@@ -1446,9 +1604,13 @@
     ui.options.scrollTop = scrollTop;
   }
 
-  function renderSelectedChips(mode) {
+  function renderSelectedChips(mode, revealSelection = false) {
     const ui = pickerModeUi(mode);
     const selected = selectedPickerSet(mode);
+    const canReveal = revealSelection
+      && sidebar
+      && document.body.classList.contains("filters-open");
+    const wasFullyExpanded = canReveal ? sheetIsFullyExpanded(sidebar) : false;
     ui.selected.replaceChildren();
     ui.selected.hidden = selected.size === 0;
     if (!selected.size) {
@@ -1474,15 +1636,18 @@
       fragment.append(chip);
     }
     ui.selected.append(fragment);
+    if (canReveal) {
+      revealSheetChild(sidebar, ui.selected.lastElementChild, wasFullyExpanded);
+    }
   }
 
-  function syncPickerUi(mode) {
+  function syncPickerUi(mode, revealSelection = false) {
     renderPickerOptions(mode);
-    renderSelectedChips(mode);
+    renderSelectedChips(mode, revealSelection);
   }
 
   function syncAllFilters() {
-    Object.keys(pickerUi).forEach(syncPickerUi);
+    Object.keys(pickerUi).forEach((mode) => syncPickerUi(mode));
     chainModes.forEach(renderChainFilter);
   }
 
@@ -2169,10 +2334,28 @@
 
   function openDetail(point) {
     state.selectedPoint = point;
-    detail.innerHTML = detailHtml(point);
+    detail.innerHTML = `
+      <button class="sheet-grip sheet-grip--top" type="button" aria-label="Resize occurrence card" title="Drag up or down to resize"></button>
+      <div class="detail__scroll">${detailHtml(point)}</div>
+    `;
     detail.hidden = false;
-    detail.scrollTop = 0;
+    const scroll = detail.querySelector(".detail__scroll");
+    if (scroll) {
+      scroll.scrollTop = 0;
+    }
     document.body.classList.add("has-detail");
+    const image = detail.querySelector(".detail__image img");
+    const clampDetailHeight = () => {
+      if (state.selectedPoint === point) {
+        clampSheetHeight(detail);
+      }
+    };
+    if (image && !image.complete) {
+      image.addEventListener("load", clampDetailHeight, { once: true });
+      image.addEventListener("error", clampDetailHeight, { once: true });
+    } else {
+      clampDetailHeight();
+    }
     layoutTimeline();
     startSelectionRadar();
   }
@@ -2195,6 +2378,9 @@
     }
     document.body.classList.toggle("filters-open", open);
     sidebarOpenButton.setAttribute("aria-expanded", String(open));
+    if (open) {
+      clampSheetHeight(sidebar);
+    }
     layoutTimeline();
   }
 
@@ -2409,6 +2595,7 @@
     resetButton.disabled = !hasActiveFilters();
     showResultsButton.disabled = visible.length === 0;
     emptyState.hidden = visible.length > 0;
+    clampSheetHeight(sidebar);
     if (state.selectedPoint && !state.visibleIds.has(state.selectedPoint.id)) {
       closeDetail();
     }
@@ -2477,7 +2664,7 @@
     resetFilterState({ resetTimeline: true });
     state.species.add(assetId);
     pendingCameraFocus = true;
-    syncPickerUi("species");
+    syncPickerUi("species", true);
     closeAllPickerDropdowns();
     applyFilters();
   }
@@ -2618,6 +2805,37 @@
   sidebarOpenButton.addEventListener("click", () => setSidebarOpen(true));
   sidebarCloseButton.addEventListener("click", () => setSidebarOpen(false));
 
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const handle = target ? target.closest(".sheet-grip") : null;
+    if (!handle) {
+      return;
+    }
+    const panel = handle.closest(".sidebar, .detail");
+    if (!panel) {
+      return;
+    }
+    startSheetResize(event, panel);
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    const handle = target ? target.closest(".sheet-grip") : null;
+    if (!handle) {
+      return;
+    }
+    const panel = handle.closest(".sidebar, .detail");
+    if (!panel) {
+      return;
+    }
+    event.preventDefault();
+    const growKey = panel === sidebar ? "ArrowDown" : "ArrowUp";
+    resizeSheetByKey(panel, event.key === growKey);
+  });
+
   chainModes.forEach((mode) => {
     const ui = chainUi[mode];
     const selected = filterDimensions[mode].set;
@@ -2653,6 +2871,11 @@
       } else {
         selected.delete(checkbox.value);
       }
+      renderSelectedChips(mode, checkbox.checked);
+      clampSheetHeight(sidebar);
+      if (!ui.dropdown.hidden) {
+        positionPickerDropdown(ui);
+      }
       pendingCameraFocus = hasFilterSelection();
       scheduleFilterApply();
     });
@@ -2664,6 +2887,11 @@
         return;
       }
       selected.delete(chip.dataset.value);
+      renderSelectedChips(mode);
+      clampSheetHeight(sidebar);
+      if (!ui.dropdown.hidden) {
+        positionPickerDropdown(ui);
+      }
       pendingCameraFocus = hasFilterSelection();
       scheduleFilterApply();
     });
@@ -2675,6 +2903,7 @@
       if (expanded) {
         closePickerDropdown(mode);
       }
+      clampSheetHeight(sidebar);
     });
     ui.handle.addEventListener("dragstart", (event) => {
       draggedFilterMode = mode;
@@ -2752,7 +2981,11 @@
       } else {
         selected.delete(checkbox.value);
       }
-      renderSelectedChips(mode);
+      renderSelectedChips(mode, checkbox.checked);
+      clampSheetHeight(sidebar);
+      if (!ui.dropdown.hidden) {
+        positionPickerDropdown(ui);
+      }
       pendingCameraFocus = hasFilterSelection();
       scheduleFilterApply();
     });
@@ -2766,6 +2999,7 @@
       const chipMode = chip.dataset.mode;
       selectedPickerSet(chipMode).delete(chip.dataset.value);
       syncPickerUi(chipMode);
+      clampSheetHeight(sidebar);
       pendingCameraFocus = hasFilterSelection();
       scheduleFilterApply();
     });
@@ -2964,6 +3198,8 @@
   }, { passive: false });
 
   window.addEventListener("resize", () => {
+    clampSheetHeight(sidebar);
+    clampSheetHeight(detail);
     layoutTimeline();
   });
 

@@ -2356,6 +2356,7 @@
     const species = point.species;
     const status = statusClass(point.status);
     const author = authorLine(species);
+    const modeLabel = point.mode_label || species.mode_label || point.mode || species.mode || "";
     return `
       <div class="tip-head">
         <div class="tip-name"><em>${escapeHtml(species.genus)} ${escapeHtml(species.species)}</em></div>
@@ -2363,6 +2364,7 @@
       </div>
       ${author ? `<div class="tip-author">${escapeHtml(author)}</div>` : ""}
       <div class="tip-grid">
+        ${modeLabel ? `<div><span>Group</span><strong>${escapeHtml(modeLabel)}</strong></div>` : ""}
         <div><span>Formation</span><strong>${escapeHtml(point.formation || "Not specified")}</strong></div>
         <div><span>Region</span><strong>${escapeHtml(regionLine(point))}</strong></div>
       </div>
@@ -2405,6 +2407,10 @@
     const typeBadge = species.is_type
       ? '<span class="badge badge--muted">type species</span>'
       : "";
+    const modeLabel = point.mode_label || species.mode_label || point.mode || species.mode || "";
+    const modeBadge = modeLabel
+      ? `<span class="badge badge--muted">${escapeHtml(modeLabel)}</span>`
+      : "";
     const image = species.image_url
       ? `<div class="detail__image"><img src="${escapeHtml(species.image_url)}" alt="${escapeHtml(species.genus)} ${escapeHtml(species.species)}" decoding="async"></div>`
       : "";
@@ -2423,6 +2429,7 @@
         </button>
       </div>
       <div class="detail__species-meta">
+        ${modeBadge}
         ${speciesStatusBadge(species)}
         ${typeBadge}
       </div>
@@ -2738,7 +2745,7 @@
       : visible.length;
     const visibleSpecies = result && Number.isFinite(Number(result.species_count))
       ? Number(result.species_count)
-      : new Set(visible.map((point) => point.asset_id)).size;
+      : new Set(visible.map((point) => point.species_key || point.asset_id)).size;
     resultCount.textContent = formatInt(visibleCount);
     speciesCount.textContent = formatInt(visibleSpecies);
     toggleCount.textContent = formatInt(visibleCount);
@@ -2806,9 +2813,9 @@
     if (!state.selectedPoint) {
       return;
     }
-    const assetId = state.selectedPoint.asset_id;
+    const speciesKey = state.selectedPoint.species_key || state.selectedPoint.asset_id;
     resetFilterState({ resetTimeline: true });
-    state.species.add(assetId);
+    state.species.add(speciesKey);
     pendingCameraFocus = true;
     syncPickerUi("species", true);
     closeAllPickerDropdowns();
@@ -3492,7 +3499,7 @@
       }
       const points = [];
       for (const occurrence of payload.occurrences || []) {
-        const species = speciesMap[occurrence.asset_id];
+        const species = speciesMap[occurrence.species_key] || speciesMap[occurrence.asset_id];
         if (!species) {
           continue;
         }

@@ -1,10 +1,4 @@
 (function (global) {
-  const RESEARCH_MODE = "dinosaurs";
-  const TABLES = {
-    species: "dinosaurs_species",
-    taxonomy: "dinosaurs_taxonomy",
-    occurrences: "dinosaurs_occurrences"
-  };
   const FILTER_DIMENSIONS = ["formation", "clade", "country"];
   const FILTER_MODES = ["formation", "clade", "country", "species"];
   const VALID_STATUSES = ["all", "valid", "controversial"];
@@ -16,41 +10,8 @@
     return `'${String(value).replace(/'/g, "''")}'`;
   }
 
-  function occurrenceRowsCte() {
-    return `WITH occurrence_rows AS (
-      SELECT DISTINCT
-        o.asset_id AS asset_id,
-        COALESCE(o.formation, '') AS formation,
-        COALESCE(o.cc, '') AS cc,
-        COALESCE(o.state, '') AS state,
-        COALESCE(o.status, '') AS status,
-        o.age_max AS age_max,
-        o.age_min AS age_min,
-        o.lat AS lat,
-        o.lng AS lng,
-        o.paleolat AS paleolat,
-        o.paleolng AS paleolng,
-        COALESCE(s.clade, '') AS species_clade,
-        COALESCE(t.path, '') AS taxonomy_path
-      FROM "${TABLES.occurrences}" AS o
-      JOIN "${TABLES.species}" AS s ON s.asset_id = o.asset_id
-      LEFT JOIN "${TABLES.taxonomy}" AS t ON t.clade = s.clade
-      WHERE o.lat IS NOT NULL AND o.lng IS NOT NULL
-    )`;
-  }
-
-  function occurrencesCte() {
-    return occurrenceRowsCte() + `,
-    occurrences AS (
-      SELECT
-        ROW_NUMBER() OVER (
-          ORDER BY asset_id, formation, lat, lng, status, cc, state,
-                   paleolat, paleolng, species_clade, taxonomy_path,
-                   age_max, age_min
-        ) AS id,
-        *
-      FROM occurrence_rows
-    )`;
+  function quoteSqlIdentifier(value) {
+    return `"${String(value).replace(/"/g, '""')}"`;
   }
 
   function queryObjects(db, sql) {
@@ -74,6 +35,50 @@
     }
     const number = Number(value);
     return Number.isFinite(number) ? number : null;
+  }
+
+  function formatModeLabel(mode) {
+    const words = String(mode)
+      .split(/[_-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toLocaleUpperCase("en") + part.slice(1));
+    return words.length ? words.join(" ") : "Other";
+  }
+
+  function speciesKey(mode, assetId) {
+    return `${mode}:${assetId}`;
+  }
+
+  function discoverResearchModes(db) {
+    const tableNames = queryObjects(
+      db,
+      "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+    ).map((row) => String(row.name));
+    const tables = new Set(tableNames);
+    const modes = [];
+    for (const tableName of tableNames) {
+      if (!tableName.endsWith("_occurrences")) {
+        continue;
+      }
+      const mode = tableName.slice(0, -"_occurrences".length);
+      if (!mode) {
+        continue;
+      }
+      const speciesTable = `${mode}_species`;
+      const taxonomyTable = `${mode}_taxonomy`;
+      if (!tables.has(speciesTable) || !tables.has(taxonomyTable)) {
+        continue;
+      }
+      modes.push({
+        mode,
+        label: formatModeLabel(mode),
+        occurrencesTable: tableName,
+        speciesTable,
+        taxonomyTable
+      });
+    }
+    modes.sort((a, b) => a.mode.localeCompare(b.mode, "en"));
+    return modes;
   }
 
   function loadTimeline(db) {
@@ -117,96 +122,13 @@
     };
   }
 
-  function loadMapData(db) {
-    const speciesRows = queryObjects(
-      db,
-      `SELECT asset_id, genus, species, is_type, is_extant, status,
-              pbdb_status, type_specimen, clade, age_max, age_min, stage, author, year
-       FROM "${TABLES.species}"`
-    );
-    const occurrenceRows = queryObjects(
-      db,
-      occurrencesCte() + `
-      SELECT id, asset_id, formation, cc, state, status,
-             age_max, age_min, lat, lng, paleolat, paleolng
-      FROM occurrences
-      ORDER BY id`
-    );
-    let timeline = null;
-    try {
-      timeline = loadTimeline(db);
-    } catch (error) {
-      timeline = null;
-    }
-
-    const species = {};
-    for (const row of speciesRows) {
-      const item = { ...row };
-      item.is_type = Boolean(item.is_type);
-      item.is_extant = Boolean(item.is_extant);
-      for (const field of ["type_specimen", "clade", "stage", "author"]) {
-        item[field] = item[field] || "";
-      }
-      item.image_url = "";
-      species[item.asset_id] = item;
-    }
-
-    const occurrences = [];
-    const referenced = new Set();
-    for (const row of occurrenceRows) {
-      if (!(row.asset_id in species)) {
-        continue;
-      }
-      occurrences.push(row);
-      referenced.add(row.asset_id);
-    }
-
-    const referencedSpecies = {};
-    for (const [assetId, item] of Object.entries(species)) {
-      if (referenced.has(assetId)) {
-        referencedSpecies[assetId] = item;
-      }
-    }
-
-    const statusCounts = {};
-    for (const item of occurrences) {
-      const status = item.status || "";
-      statusCounts[status] = (statusCounts[status] || 0) + 1;
-    }
-
-    const stats = {
-      occurrences: occurrences.length,
-      species: Object.keys(referencedSpecies).length,
-      statuses: statusCounts,
-      valid: statusCounts.valid || 0,
-      controversial: statusCounts.controversial || 0
-    };
-
-    return {
-      mode: RESEARCH_MODE,
-      species: referencedSpecies,
-      occurrences,
-      stats,
-      timeline
-    };
-  }
-
-  function loadFilterDataset(db) {
-    const rows = queryObjects(
-      db,
-      occurrencesCte() + `
-      SELECT id, asset_id, formation, cc, status,
-             age_max, age_min, species_clade, taxonomy_path
-      FROM occurrences
-      ORDER BY id`
-    );
+  function loadFormations(db) {
     let formationRows = [];
     try {
       formationRows = queryObjects(db, "SELECT formation, max_ma, min_ma FROM formations");
     } catch (error) {
       formationRows = [];
     }
-
     const formations = new Map();
     for (const row of formationRows) {
       const name = String(row.formation === null || row.formation === undefined ? "" : row.formation).trim();
@@ -217,39 +139,184 @@
       }
       formations.set(name, [Math.max(older, younger), Math.min(older, younger)]);
     }
+    return formations;
+  }
 
-    const ancestorCache = new Map();
-    const records = rows.map((row) => {
-      const clade = row.species_clade || "";
-      const taxonomyPath = row.taxonomy_path || "";
-      const ancestorKey = `${clade}\u0000${taxonomyPath}`;
-      let ancestors = ancestorCache.get(ancestorKey);
-      if (!ancestors) {
-        const values = new Set();
-        if (clade) {
-          values.add(clade);
-        }
-        for (const part of taxonomyPath.split("|")) {
-          if (part) {
-            values.add(part);
-          }
-        }
-        ancestors = Array.from(values);
-        ancestorCache.set(ancestorKey, ancestors);
+  function loadModeSpeciesRows(db, modeInfo) {
+    return queryObjects(
+      db,
+      `SELECT asset_id, genus, species, is_type, is_extant, status,
+              pbdb_status, type_specimen, clade, age_max, age_min, stage, author, year
+       FROM ${quoteSqlIdentifier(modeInfo.speciesTable)}`
+    );
+  }
+
+  function loadModeOccurrenceRows(db, modeInfo) {
+    return queryObjects(
+      db,
+      `SELECT DISTINCT
+         o.asset_id AS asset_id,
+         COALESCE(o.formation, '') AS formation,
+         COALESCE(o.cc, '') AS cc,
+         COALESCE(o.state, '') AS state,
+         COALESCE(o.status, '') AS status,
+         o.age_max AS age_max,
+         o.age_min AS age_min,
+         o.lat AS lat,
+         o.lng AS lng,
+         o.paleolat AS paleolat,
+         o.paleolng AS paleolng,
+         COALESCE(s.clade, '') AS species_clade,
+         COALESCE(t.path, '') AS taxonomy_path
+       FROM ${quoteSqlIdentifier(modeInfo.occurrencesTable)} AS o
+       JOIN ${quoteSqlIdentifier(modeInfo.speciesTable)} AS s ON s.asset_id = o.asset_id
+       LEFT JOIN ${quoteSqlIdentifier(modeInfo.taxonomyTable)} AS t ON t.clade = s.clade
+       WHERE o.lat IS NOT NULL AND o.lng IS NOT NULL
+       ORDER BY asset_id, formation, lat, lng, status, cc, state,
+                paleolat, paleolng, species_clade, taxonomy_path,
+                age_max, age_min`
+    );
+  }
+
+  function ancestorsFor(clade, taxonomyPath, cache) {
+    const cladeValue = clade || "";
+    const pathValue = taxonomyPath || "";
+    const key = `${cladeValue}\u0000${pathValue}`;
+    let ancestors = cache.get(key);
+    if (!ancestors) {
+      const values = new Set();
+      if (cladeValue) {
+        values.add(cladeValue);
       }
-      return {
-        id: row.id,
-        asset_id: row.asset_id,
-        formation: row.formation || "",
-        cc: row.cc || "",
-        status: row.status || "",
-        age_max: row.age_max,
-        age_min: row.age_min,
-        ancestors
-      };
-    });
+      for (const part of pathValue.split("|")) {
+        if (part) {
+          values.add(part);
+        }
+      }
+      ancestors = Array.from(values);
+      cache.set(key, ancestors);
+    }
+    return ancestors;
+  }
 
-    return { records, formations };
+  function loadCombinedData(db) {
+    const modes = discoverResearchModes(db);
+    if (!modes.length) {
+      throw new Error("No valid research mode tables found in the database.");
+    }
+    const speciesByKey = {};
+    const occurrenceRows = [];
+    const records = [];
+    let nextId = 1;
+
+    for (const modeInfo of modes) {
+      const speciesRows = loadModeSpeciesRows(db, modeInfo);
+      for (const row of speciesRows) {
+        const item = { ...row };
+        item.is_type = Boolean(item.is_type);
+        item.is_extant = Boolean(item.is_extant);
+        for (const field of ["type_specimen", "clade", "stage", "author"]) {
+          item[field] = item[field] || "";
+        }
+        item.image_url = "";
+        item.mode = modeInfo.mode;
+        item.mode_label = modeInfo.label;
+        item.species_key = speciesKey(modeInfo.mode, item.asset_id);
+        speciesByKey[item.species_key] = item;
+      }
+
+      const ancestorCache = new Map();
+      const rows = loadModeOccurrenceRows(db, modeInfo);
+      for (const row of rows) {
+        const key = speciesKey(modeInfo.mode, row.asset_id);
+        if (!(key in speciesByKey)) {
+          continue;
+        }
+        const record = {
+          id: nextId,
+          asset_id: row.asset_id,
+          species_key: key,
+          mode: modeInfo.mode,
+          mode_label: modeInfo.label,
+          formation: row.formation || "",
+          cc: row.cc || "",
+          state: row.state || "",
+          status: row.status || "",
+          age_max: row.age_max,
+          age_min: row.age_min,
+          lat: row.lat,
+          lng: row.lng,
+          paleolat: row.paleolat,
+          paleolng: row.paleolng
+        };
+        nextId += 1;
+        occurrenceRows.push(record);
+        records.push({
+          id: record.id,
+          asset_id: record.asset_id,
+          species_key: key,
+          mode: record.mode,
+          formation: record.formation,
+          cc: record.cc,
+          status: record.status,
+          age_max: record.age_max,
+          age_min: record.age_min,
+          ancestors: ancestorsFor(row.species_clade, row.taxonomy_path, ancestorCache)
+        });
+      }
+    }
+
+    const referenced = new Set();
+    for (const occurrence of occurrenceRows) {
+      referenced.add(occurrence.species_key);
+    }
+    const referencedSpecies = {};
+    for (const [key, item] of Object.entries(speciesByKey)) {
+      if (referenced.has(key)) {
+        referencedSpecies[key] = item;
+      }
+    }
+
+    const statusCounts = {};
+    for (const item of occurrenceRows) {
+      const status = item.status || "";
+      statusCounts[status] = (statusCounts[status] || 0) + 1;
+    }
+
+    let timeline = null;
+    try {
+      timeline = loadTimeline(db);
+    } catch (error) {
+      timeline = null;
+    }
+
+    const payload = {
+      mode: "all",
+      modes: modes.map((modeInfo) => ({ mode: modeInfo.mode, label: modeInfo.label })),
+      species: referencedSpecies,
+      occurrences: occurrenceRows,
+      stats: {
+        occurrences: occurrenceRows.length,
+        species: Object.keys(referencedSpecies).length,
+        statuses: statusCounts,
+        valid: statusCounts.valid || 0,
+        controversial: statusCounts.controversial || 0
+      },
+      timeline
+    };
+    const dataset = {
+      records,
+      formations: loadFormations(db)
+    };
+    return { payload, dataset };
+  }
+
+  function loadMapData(db) {
+    return loadCombinedData(db).payload;
+  }
+
+  function loadFilterDataset(db) {
+    return loadCombinedData(db).dataset;
   }
 
   function countFilterOptions(records, mode) {
@@ -264,7 +331,7 @@
       const field = {
         formation: "formation",
         country: "cc",
-        species: "asset_id"
+        species: "species_key"
       }[mode];
       for (const record of records) {
         const value = record[field];
@@ -285,7 +352,7 @@
       return records.filter((record) => values.has(record.cc));
     }
     if (mode === "species") {
-      return records.filter((record) => values.has(record.asset_id));
+      return records.filter((record) => values.has(record.species_key));
     }
     return records.filter((record) => record.ancestors.some((ancestor) => values.has(ancestor)));
   }
@@ -475,7 +542,7 @@
     return {
       visible_ids: records.map((record) => record.id),
       visible_count: records.length,
-      species_count: new Set(records.map((record) => record.asset_id)).size,
+      species_count: new Set(records.map((record) => record.species_key)).size,
       status_counts: statusCounts,
       options: Object.fromEntries(FILTER_MODES.map((mode) => [mode, options[mode] || []])),
       time_range: timeRange
@@ -485,8 +552,7 @@
   function openLibrary(SQL, bytes) {
     const db = new SQL.Database(bytes);
     try {
-      const payload = loadMapData(db);
-      const dataset = loadFilterDataset(db);
+      const { payload, dataset } = loadCombinedData(db);
       return {
         payload,
         queryFilteredOccurrences(query) {
@@ -503,6 +569,7 @@
     openLibrary,
     queryFilteredOccurrences,
     loadFilterDataset,
+    discoverResearchModes,
     loadTimeline,
     loadMapData
   };

@@ -393,6 +393,26 @@
     return element.getBoundingClientRect().height >= bounds.max - 1;
   }
 
+  function rememberSheetExpanded(element) {
+    if (!element || element.hidden) {
+      return;
+    }
+    element.dataset.sheetExpanded = sheetIsFullyExpanded(element) ? "true" : "false";
+  }
+
+  function fitSheetToContent(element) {
+    if (!element || element.hidden) {
+      return;
+    }
+    const bounds = sheetHeightBounds(element);
+    const currentHeight = element.getBoundingClientRect().height;
+    if (Math.abs(currentHeight - bounds.max) <= 0.5) {
+      return;
+    }
+    element.style.height = `${bounds.max}px`;
+    layoutTimeline();
+  }
+
   function revealSheetChild(element, child, wasFullyExpanded) {
     if (!element || !child || element.hidden) {
       return;
@@ -468,6 +488,7 @@
       element.classList.remove("is-resizing");
       document.body.classList.remove("is-resizing-sheet");
       clampSheetHeight(element);
+      rememberSheetExpanded(element);
       layoutTimeline();
     };
 
@@ -488,6 +509,7 @@
       bounds.max
     );
     element.style.height = `${Math.round(nextHeight)}px`;
+    rememberSheetExpanded(element);
     layoutTimeline();
   }
 
@@ -2346,15 +2368,20 @@
     document.body.classList.add("has-detail");
     const image = detail.querySelector(".detail__image img");
     const clampDetailHeight = () => {
-      if (state.selectedPoint === point) {
+      if (state.selectedPoint !== point) {
+        return;
+      }
+      if (detail.dataset.sheetExpanded === "true") {
+        fitSheetToContent(detail);
+      } else {
         clampSheetHeight(detail);
       }
+      rememberSheetExpanded(detail);
     };
+    clampDetailHeight();
     if (image && !image.complete) {
       image.addEventListener("load", clampDetailHeight, { once: true });
       image.addEventListener("error", clampDetailHeight, { once: true });
-    } else {
-      clampDetailHeight();
     }
     layoutTimeline();
     startSelectionRadar();
@@ -3198,8 +3225,12 @@
   }, { passive: false });
 
   window.addEventListener("resize", () => {
+    if (detail.dataset.sheetExpanded === "true") {
+      fitSheetToContent(detail);
+    }
     clampSheetHeight(sidebar);
     clampSheetHeight(detail);
+    rememberSheetExpanded(detail);
     layoutTimeline();
   });
 
